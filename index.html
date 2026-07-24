@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1c1f26">
+<title>今日記事 2（Google 同步版）</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root {
+    --bg: #8d93a8;
+    --card: #1c1f26;
+    --text: #f2f2f2;
+    --text-done: #6b7078;
+    --dot: #2f7ee8;
+    --dot-done: #555a63;
+    --accent: #2f7ee8;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    background: linear-gradient(160deg, #9aa0b5 0%, #7e849b 60%, #8d93a8 100%);
+    font-family: "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+  }
+  .card {
+    width: 100%;
+    max-width: 480px;
+    background: var(--card);
+    border-radius: 28px;
+    padding: 24px 24px 16px;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    height: fit-content;
+    max-height: 100%;
+    box-shadow: 0 8px 32px rgba(0,0,0,.35);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  h1 {
+    font-size: 28px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+  }
+  h1:active { opacity: .6; }
+  #settingsBtn {
+    background: none;
+    border: none;
+    color: var(--text-done);
+    font-size: 20px;
+    cursor: pointer;
+    padding: 6px;
+  }
+  #list {
+    list-style: none;
+    overflow-y: auto;
+    flex: 1;
+  }
+  #list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 4px;
+    font-size: 22px;
+    line-height: 1.35;
+    cursor: pointer;
+    user-select: none;
+  }
+  #list li .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dot);
+    margin-top: 11px;
+  }
+  #list li.done { color: var(--text-done); text-decoration: line-through; }
+  #list li.done .dot { background: var(--dot-done); }
+  #list li:active { opacity: .6; }
+  #empty {
+    color: var(--text-done);
+    font-size: 16px;
+    padding: 16px 4px;
+    display: none;
+  }
+  #addRow {
+    display: none;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 4px;
+  }
+  #addRow .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dot);
+  }
+  #addInput {
+    flex: 1;
+    background: #2a2e37;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 12px;
+    color: var(--text);
+    font-size: 20px;
+    outline: none;
+  }
+  footer {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-done);
+    text-align: right;
+    min-height: 16px;
+  }
+  /* 設定 / 登入面板 */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #overlay.show { display: flex; }
+  #panel {
+    background: var(--card);
+    border-radius: 20px;
+    padding: 24px;
+    width: 100%;
+    max-width: 420px;
+    color: var(--text);
+  }
+  #panel h2 { font-size: 18px; margin-bottom: 16px; }
+  #authStatus { font-size: 14px; color: var(--text-done); margin-bottom: 16px; }
+  #authStatus b { color: var(--text); }
+  #panel .btns { display: flex; gap: 10px; margin-top: 8px; }
+  #panel button {
+    flex: 1;
+    padding: 10px;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  #signInBtn { background: var(--accent); color: #fff; }
+  #signOutBtn, #closeBtn { background: #2a2e37; color: var(--text); }
+  #panel .hint { font-size: 12px; color: var(--text-done); margin-top: 16px; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <header>
+    <h1 id="title" title="點一下新增">今天</h1>
+    <button id="settingsBtn" aria-label="帳號">⚙</button>
+  </header>
+  <ul id="list"></ul>
+  <div id="empty">點「今天」新增一筆記事</div>
+  <div id="addRow">
+    <span class="dot"></span>
+    <input id="addInput" type="text" placeholder="輸入後按 Enter" autocomplete="off">
+  </div>
+  <footer id="status"></footer>
+</div>
+
+<div id="overlay">
+  <div id="panel">
+    <h2>Google 帳號同步</h2>
+    <div id="authStatus">尚未登入</div>
+    <div class="btns">
+      <button id="signInBtn">使用 Google 登入</button>
+      <button id="signOutBtn" style="display:none">登出</button>
+      <button id="closeBtn">關閉</button>
+    </div>
+    <div class="hint">
+      登入後，資料會寫入你自己 Google 帳號裡「應用程式資料」的隱藏空間（drive.appdata），只有這個 App 能存取，不會出現在你 Drive 的檔案清單中，其他任何檔案也一律看不到、動不到。<br><br>
+      操作：點「今天」新增、點項目切換完成（隔天自動清除）、長按項目刪除。
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const STORE_KEY = 'daily-notes-v2';
+  const FILE_NAME = 'daily-notes-data.json';
+  const FILE_ID_KEY = 'daily-notes-v2-file-id';
+  const SIGNED_KEY = 'daily-notes-v2-signed-in';
+
+  // 到 Google Cloud Console 建立 OAuth 用戶端 ID 後，把下面這行換成你自己的值
+  const CLIENT_ID = '請貼上你的 Client ID（xxxx.apps.googleusercontent.com）';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+
+  const $ = id => document.getElementById(id);
+  const listEl = $('list'), addRow = $('addRow'), addInput = $('addInput'),
+        statusEl = $('status'), emptyEl = $('empty'), overlay = $('overlay'),
+        authStatus = $('authStatus'), signInBtn = $('signInBtn'), signOutBtn = $('signOutBtn');
+
+  let data = load();
+  let pushTimer = null;
+  let tokenClient = null;
+  let accessToken = null;
+  let clientReady = false;
+
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE_KEY));
+      if (d && Array.isArray(d.items)) return d;
+    } catch (e) {}
+    return { date: today(), items: [], updatedAt: 0 };
+  }
+
+  function rollover(d) {
+    if (d.date !== today()) {
+      d.items = d.items.filter(it => !it.done);
+      d.date = today();
+      return true;
+    }
+    return false;
+  }
+
+  function persist(touch = true) {
+    if (touch) data.updatedAt = Date.now();
+    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    render();
+    if (touch) schedulePush();
+  }
+
+  function render() {
+    listEl.innerHTML = '';
+    for (const it of data.items) {
+      const li = document.createElement('li');
+      if (it.done) li.classList.add('done');
+      li.innerHTML = '<span class="dot"></span>';
+      li.appendChild(document.createTextNode(it.text));
+      attachItemEvents(li, it);
+      listEl.appendChild(li);
+    }
+    emptyEl.style.display = data.items.length || addRow.style.display === 'flex' ? 'none' : 'block';
+  }
+
+  function attachItemEvents(li, it) {
+    let pressTimer = null, longPressed = false;
+    li.addEventListener('pointerdown', () => {
+      longPressed = false;
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        if (confirm('刪除「' + it.text + '」？')) {
+          data.items = data.items.filter(x => x !== it);
+          persist();
+        }
+      }, 600);
+    });
+    const cancel = () => clearTimeout(pressTimer);
+    li.addEventListener('pointerleave', cancel);
+    li.addEventListener('pointercancel', cancel);
+    li.addEventListener('pointerup', () => {
+      cancel();
+      if (!longPressed) {
+        it.done = !it.done;
+        persist();
+      }
+    });
+    li.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
+  $('title').addEventListener('click', () => {
+    addRow.style.display = 'flex';
+    emptyEl.style.display = 'none';
+    addInput.focus();
+  });
+
+  addInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && addInput.value.trim()) {
+      data.items.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false });
+      addInput.value = '';
+      persist();
+    }
+    if (e.key === 'Escape') hideAdd();
+  });
+  addInput.addEventListener('blur', () => { if (!addInput.value.trim()) hideAdd(); });
+  function hideAdd() {
+    addRow.style.display = 'none';
+    addInput.value = '';
+    render();
+  }
+
+  function setStatus(msg) { statusEl.textContent = msg; }
+  function timeStr() { return new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }); }
+
+  function schedulePush() {
+    if (!accessToken) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(push, 1500);
+  }
+
+  // ── Google Identity Services（登入） ─────────────────────────
+  function isClientIdConfigured() {
+    return /^[\w-]+\.apps\.googleusercontent\.com$/.test(CLIENT_ID);
+  }
+
+  window.addEventListener('load', () => {
+    if (!isClientIdConfigured()) {
+      setStatus('尚未設定 Client ID');
+      authStatus.textContent = '尚未設定 Client ID，請見 README。';
+      return;
+    }
+    const wait = setInterval(() => {
+      if (window.google && google.accounts && google.accounts.oauth2) {
+        clearInterval(wait);
+        setupGis();
+      }
+    }, 100);
+  });
+
+  function setupGis() {
+    clientReady = true;
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPE,
+      callback: onTokenResponse
+    });
+    if (localStorage.getItem(SIGNED_KEY)) {
+      // 曾經登入過，嘗試靜默取得新 token（可能因瀏覽器政策而失敗，失敗就顯示登入按鈕）
+      tokenClient.requestAccessToken({ prompt: '' });
+    } else {
+      setStatus('尚未登入');
+    }
+  }
+
+  function onTokenResponse(resp) {
+    if (resp.error) {
+      setStatus('登入失敗（' + resp.error + '）');
+      updateAuthUI(false);
+      return;
+    }
+    accessToken = resp.access_token;
+    localStorage.setItem(SIGNED_KEY, '1');
+    updateAuthUI(true);
+    pull();
+  }
+
+  function updateAuthUI(signedIn) {
+    if (signedIn) {
+      authStatus.innerHTML = '已登入：<b>Google 帳號</b>';
+      signInBtn.style.display = 'none';
+      signOutBtn.style.display = 'block';
+    } else {
+      authStatus.textContent = '尚未登入';
+      signInBtn.style.display = 'block';
+      signOutBtn.style.display = 'none';
+    }
+  }
+
+  signInBtn.addEventListener('click', () => {
+    if (!clientReady) { alert('Google 登入元件尚未載入，請確認網路連線或稍後再試。'); return; }
+    tokenClient.requestAccessToken({ prompt: 'consent' });
+  });
+
+  signOutBtn.addEventListener('click', () => {
+    if (accessToken) google.accounts.oauth2.revoke(accessToken, () => {});
+    accessToken = null;
+    localStorage.removeItem(SIGNED_KEY);
+    localStorage.removeItem(FILE_ID_KEY);
+    updateAuthUI(false);
+    setStatus('已登出');
+  });
+
+  $('settingsBtn').addEventListener('click', () => overlay.classList.add('show'));
+  $('closeBtn').addEventListener('click', () => overlay.classList.remove('show'));
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('show'); });
+
+  // ── Google Drive appDataFolder 讀寫 ─────────────────────────
+  async function driveFetch(url, options = {}) {
+    const res = await fetch(url, {
+      ...options,
+      headers: { ...(options.headers || {}), Authorization: 'Bearer ' + accessToken }
+    });
+    const isJson = (res.headers.get('content-type') || '').includes('application/json');
+    const body = isJson ? await res.json() : await res.text();
+    if (!res.ok) throw new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+    return body;
+  }
+
+  async function findFileId() {
+    const q = encodeURIComponent("name='" + FILE_NAME + "' and trashed=false");
+    const json = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&q=' + q);
+    return json.files && json.files.length ? json.files[0].id : null;
+  }
+
+  async function createFile(content) {
+    const boundary = 'daily-notes-boundary';
+    const metadata = { name: FILE_NAME, parents: ['appDataFolder'] };
+    const body =
+      '--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + JSON.stringify(metadata) +
+      '\r\n--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + content +
+      '\r\n--' + boundary + '--';
+    const json = await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary="' + boundary + '"' },
+      body
+    });
+    return json.id;
+  }
+
+  async function updateFile(fileId, content) {
+    await driveFetch('https://www.googleapis.com/upload/drive/v3/files/' + fileId + '?uploadType=media', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: content
+    });
+  }
+
+  async function readFile(fileId) {
+    return driveFetch('https://www.googleapis.com/drive/v3/files/' + fileId + '?alt=media');
+  }
+
+  async function ensureFileId(initialContent) {
+    let id = localStorage.getItem(FILE_ID_KEY);
+    if (id) return id;
+    id = await findFileId();
+    if (!id) id = await createFile(initialContent);
+    localStorage.setItem(FILE_ID_KEY, id);
+    return id;
+  }
+
+  async function push() {
+    if (!accessToken) return;
+    try {
+      setStatus('同步中…');
+      const fileId = await ensureFileId(JSON.stringify(data));
+      await updateFile(fileId, JSON.stringify(data));
+      setStatus('已同步 ' + timeStr());
+    } catch (e) {
+      setStatus('同步失敗（' + e.message + '）');
+    }
+  }
+
+  async function pull() {
+    if (!accessToken) { setStatus('尚未登入'); return; }
+    try {
+      setStatus('讀取中…');
+      const fileId = await ensureFileId(JSON.stringify(data));
+      const remote = await readFile(fileId);
+      if (remote && Array.isArray(remote.items) && (remote.updatedAt || 0) > (data.updatedAt || 0)) {
+        data = remote;
+        if (rollover(data)) { persist(); return; }
+        persist(false);
+      } else if (!remote || (remote.updatedAt || 0) < (data.updatedAt || 0)) {
+        schedulePush();
+      }
+      setStatus('已同步 ' + timeStr());
+    } catch (e) {
+      setStatus('讀取失敗（' + e.message + '）');
+    }
+  }
+
+  // ── 啟動 ─────────────────────────
+  if (rollover(data)) persist(); else render();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (rollover(data)) persist();
+      if (accessToken) pull();
+      else if (clientReady && localStorage.getItem(SIGNED_KEY)) tokenClient.requestAccessToken({ prompt: '' });
+    }
+  });
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js');
+  }
+})();
+</script>
+</body>
+</html>

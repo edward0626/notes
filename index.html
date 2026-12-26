@@ -84,7 +84,21 @@
     background: var(--dot);
     margin-top: 11px;
   }
-  #list li.done { color: var(--text-done); text-decoration: line-through; }
+  #list li .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #list li .del {
+    flex: none;
+    display: none;
+    background: none;
+    border: none;
+    color: var(--text-done);
+    font-size: 18px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+  #list li.done .del { display: block; }
+  #list li .del:hover { color: var(--text); }
+  #list li.done .txt { text-decoration: line-through; }
+  #list li.done { color: var(--text-done); }
   #list li.done .dot { background: var(--dot-done); }
   #list li:active { opacity: .6; }
   #empty {
@@ -186,7 +200,7 @@
     </div>
     <div class="hint">
       登入後，資料會寫入你自己 Google 帳號裡「應用程式資料」的隱藏空間（drive.appdata），只有這個 App 能存取，不會出現在你 Drive 的檔案清單中，其他任何檔案也一律看不到、動不到。<br><br>
-      操作：點「今天」新增、點項目切換完成（隔天自動清除）、長按項目刪除。
+      操作：點「今天」新增、點項目切換完成（隔天自動清除）、已完成的項目點右邊 ✕ 刪除（或長按任一項目刪除）。
     </div>
   </div>
 </div>
@@ -218,53 +232,113 @@
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
 
+  // 每一筆都有自己的 updatedAt；刪除會留下「墓碑」(deleted: true)，
+  // 這樣電腦與手機同時修改時可以逐筆合併，不會整份互相覆蓋。
+  const TOMBSTONE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function sortItems(items) {
+    return items.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  function normalize(d) {
+    const top = (d && d.updatedAt) || 0;
+    const items = (d && Array.isArray(d.items) ? d.items : []).filter(it => it && it.id).map(it => ({
+      id: String(it.id),
+      text: String(it.text || ''),
+      done: !!it.done,
+      // 舊版資料沒有這兩個欄位：從 id 開頭的時間戳推回來
+      createdAt: it.createdAt || parseInt(it.id, 10) || 0,
+      updatedAt: it.updatedAt || top,
+      deleted: !!it.deleted
+    }));
+    return { date: (d && d.date) || today(), items: sortItems(items), updatedAt: top };
+  }
+
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (d && Array.isArray(d.items)) return d;
+      if (d && Array.isArray(d.items)) return normalize(d);
     } catch (e) {}
     return { date: today(), items: [], updatedAt: 0 };
   }
 
+  // 今天 00:00 以前就完成的項目清掉（標成墓碑）
   function rollover(d) {
-    if (d.date !== today()) {
-      d.items = d.items.filter(it => !it.done);
-      d.date = today();
-      return true;
+    const m = new Date(); m.setHours(0, 0, 0, 0);
+    const midnight = m.getTime(), now = Date.now();
+    let changed = d.date !== today();
+    for (const it of d.items) {
+      if (it.done && !it.deleted && it.updatedAt < midnight) {
+        it.deleted = true;
+        it.updatedAt = now;
+        changed = true;
+      }
     }
-    return false;
+    d.date = today();
+    return changed;
+  }
+
+  // 丟掉太舊的墓碑，避免檔案無限長大
+  function prune(d) {
+    const limit = Date.now() - TOMBSTONE_KEEP_MS;
+    d.items = d.items.filter(it => !it.deleted || it.updatedAt > limit);
+    return d;
+  }
+
+  function newer(a, b) {
+    if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt ? a : b;
+    if (a.deleted !== b.deleted) return a.deleted ? a : b;
+    if (a.done !== b.done) return a.done ? a : b;
+    return a;
+  }
+
+  function merge(local, remote) {
+    const byId = new Map(local.items.map(it => [it.id, it]));
+    for (const r of remote.items) {
+      const l = byId.get(r.id);
+      byId.set(r.id, l ? newer(l, r) : r);
+    }
+    return { date: today(), items: sortItems([...byId.values()]), updatedAt: 0 };
   }
 
   function persist(touch = true) {
-    if (touch) data.updatedAt = Date.now();
+    data.updatedAt = data.items.reduce((m, it) => Math.max(m, it.updatedAt), 0);
     localStorage.setItem(STORE_KEY, JSON.stringify(data));
     render();
     if (touch) schedulePush();
   }
 
+  function removeItem(it) {
+    it.deleted = true;
+    it.updatedAt = Date.now();
+    persist();
+  }
+
   function render() {
     listEl.innerHTML = '';
-    for (const it of data.items) {
+    const shown = data.items.filter(it => !it.deleted);
+    for (const it of shown) {
       const li = document.createElement('li');
       if (it.done) li.classList.add('done');
-      li.innerHTML = '<span class="dot"></span>';
-      li.appendChild(document.createTextNode(it.text));
+      li.innerHTML = '<span class="dot"></span><span class="txt"></span><button class="del" aria-label="刪除">✕</button>';
+      li.querySelector('.txt').textContent = it.text;
       attachItemEvents(li, it);
       listEl.appendChild(li);
     }
-    emptyEl.style.display = data.items.length || addRow.style.display === 'flex' ? 'none' : 'block';
+    emptyEl.style.display = shown.length || addRow.style.display === 'flex' ? 'none' : 'block';
   }
 
   function attachItemEvents(li, it) {
     let pressTimer = null, longPressed = false;
+    const del = li.querySelector('.del');
+    // ✕ 自己處理點擊，不要讓外層把它當成「切換完成」或長按
+    for (const ev of ['pointerdown', 'pointerup']) del.addEventListener(ev, e => e.stopPropagation());
+    del.addEventListener('click', e => { e.stopPropagation(); removeItem(it); });
     li.addEventListener('pointerdown', () => {
       longPressed = false;
       pressTimer = setTimeout(() => {
         longPressed = true;
-        if (confirm('刪除「' + it.text + '」？')) {
-          data.items = data.items.filter(x => x !== it);
-          persist();
-        }
+        if (confirm('刪除「' + it.text + '」？')) removeItem(it);
       }, 600);
     });
     const cancel = () => clearTimeout(pressTimer);
@@ -274,6 +348,7 @@
       cancel();
       if (!longPressed) {
         it.done = !it.done;
+        it.updatedAt = Date.now();
         persist();
       }
     });
@@ -288,7 +363,8 @@
 
   addInput.addEventListener('keydown', e => {
     if (e.key === 'Enter' && addInput.value.trim()) {
-      data.items.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false });
+      const now = Date.now();
+      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false, createdAt: now, updatedAt: now, deleted: false });
       addInput.value = '';
       persist();
     }
@@ -307,7 +383,7 @@
   function schedulePush() {
     if (!accessToken) return;
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(push, 1500);
+    pushTimer = setTimeout(sync, 1500);
   }
 
   // ── Google Identity Services（登入） ─────────────────────────
@@ -353,7 +429,7 @@
     accessToken = resp.access_token;
     localStorage.setItem(SIGNED_KEY, '1');
     updateAuthUI(true);
-    pull();
+    sync();
   }
 
   function updateAuthUI(signedIn) {
@@ -394,7 +470,11 @@
     });
     const isJson = (res.headers.get('content-type') || '').includes('application/json');
     const body = isJson ? await res.json() : await res.text();
-    if (!res.ok) throw new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+    if (!res.ok) {
+      const err = new Error((body && body.error && body.error.message) || ('HTTP ' + res.status));
+      err.status = res.status;
+      throw err;
+    }
     return body;
   }
 
@@ -431,43 +511,54 @@
     return driveFetch('https://www.googleapis.com/drive/v3/files/' + fileId + '?alt=media');
   }
 
-  async function ensureFileId(initialContent) {
-    let id = localStorage.getItem(FILE_ID_KEY);
-    if (id) return id;
-    id = await findFileId();
-    if (!id) id = await createFile(initialContent);
-    localStorage.setItem(FILE_ID_KEY, id);
-    return id;
+  let syncing = false, syncAgain = false;
+
+  async function readRemote(fileId) {
+    let remote = await readFile(fileId);
+    if (typeof remote === 'string') { try { remote = JSON.parse(remote); } catch (e) { remote = null; } }
+    return remote && Array.isArray(remote.items) ? prune(normalize(remote)) : null;
   }
 
-  async function push() {
-    if (!accessToken) return;
+  // 與 Android App 共用同一個檔案與同一套合併規則
+  async function sync() {
+    if (!accessToken) { setStatus('尚未登入'); return; }
+    if (syncing) { syncAgain = true; return; }
+    syncing = true;
     try {
       setStatus('同步中…');
-      const fileId = await ensureFileId(JSON.stringify(data));
-      await updateFile(fileId, JSON.stringify(data));
-      setStatus('已同步 ' + timeStr());
-    } catch (e) {
-      setStatus('同步失敗（' + e.message + '）');
-    }
-  }
-
-  async function pull() {
-    if (!accessToken) { setStatus('尚未登入'); return; }
-    try {
-      setStatus('讀取中…');
-      const fileId = await ensureFileId(JSON.stringify(data));
-      const remote = await readFile(fileId);
-      if (remote && Array.isArray(remote.items) && (remote.updatedAt || 0) > (data.updatedAt || 0)) {
-        data = remote;
-        if (rollover(data)) { persist(); return; }
-        persist(false);
-      } else if (!remote || (remote.updatedAt || 0) < (data.updatedAt || 0)) {
-        schedulePush();
+      let fileId = localStorage.getItem(FILE_ID_KEY) || await findFileId();
+      let remote = null;
+      if (fileId) {
+        try {
+          remote = await readRemote(fileId);
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          // 記住的檔案不見了：重新找
+          fileId = await findFileId();
+          if (fileId) remote = await readRemote(fileId);
+        }
       }
+      if (remote) data = merge(data, remote);
+      rollover(data);
+      prune(data);
+      persist(false);
+      const payload = JSON.stringify(data);
+      if (!fileId) fileId = await createFile(payload);
+      else if (!remote || JSON.stringify(remote.items) !== JSON.stringify(data.items)) await updateFile(fileId, payload);
+      localStorage.setItem(FILE_ID_KEY, fileId);
       setStatus('已同步 ' + timeStr());
     } catch (e) {
-      setStatus('讀取失敗（' + e.message + '）');
+      if (e.status === 401) {
+        // 存取權杖過期（約 1 小時）：試著靜默重新取得
+        accessToken = null;
+        setStatus('重新登入中…');
+        if (clientReady) tokenClient.requestAccessToken({ prompt: '' });
+      } else {
+        setStatus('同步失敗（' + e.message + '）');
+      }
+    } finally {
+      syncing = false;
+      if (syncAgain) { syncAgain = false; schedulePush(); }
     }
   }
 
@@ -477,10 +568,17 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       if (rollover(data)) persist();
-      if (accessToken) pull();
+      if (accessToken) sync();
       else if (clientReady && localStorage.getItem(SIGNED_KEY)) tokenClient.requestAccessToken({ prompt: '' });
     }
   });
+
+  // 分頁開著時每分鐘抓一次手機上的變更
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (rollover(data)) persist();
+    if (accessToken) sync();
+  }, 60000);
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js');

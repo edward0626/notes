@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">今日記事</string>
+    <string name="today">今天</string>
+    <string name="empty_hint">點「今天」新增一筆記事</string>
+    <string name="add_hint">輸入後按 Enter</string>
+    <string name="add">新增</string>
+    <string name="sync">同步</string>
+    <string name="delete">刪除</string>
+    <string name="sign_in">使用 Google 登入</string>
+    <string name="sign_out">停止同步</string>
+    <string name="widget_desc">在桌面瀏覽、新增、完成與刪除記事</string>
+</resources>

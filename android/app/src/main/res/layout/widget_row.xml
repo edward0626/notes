@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+
+    <!-- 點這一塊 = 切換完成 -->
+    <LinearLayout
+        android:id="@+id/row_main"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:paddingTop="7dp"
+        android:paddingBottom="7dp">
+
+        <ImageView
+            android:id="@+id/row_dot"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="10dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/dot" />
+
+        <TextView
+            android:id="@+id/row_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+    <!-- 已完成的項目才出現：點一下刪除 -->
+    <TextView
+        android:id="@+id/row_delete"
+        android:layout_width="36dp"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/delete"
+        android:gravity="center"
+        android:text="✕"
+        android:textColor="@color/text_done"
+        android:textSize="14sp" />
+</LinearLayout>

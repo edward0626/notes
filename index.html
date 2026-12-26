@@ -70,19 +70,19 @@
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding: 12px 4px;
-    font-size: 22px;
+    padding: 7px 4px;
+    font-size: 15px;
     line-height: 1.35;
     cursor: pointer;
     user-select: none;
   }
   #list li .dot {
     flex: none;
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--dot);
-    margin-top: 11px;
+    margin-top: 7px;
   }
   #list li .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #list li .del {
@@ -91,8 +91,8 @@
     background: none;
     border: none;
     color: var(--text-done);
-    font-size: 18px;
-    padding: 2px 8px;
+    font-size: 14px;
+    padding: 0 8px;
     cursor: pointer;
   }
   #list li.done .del { display: block; }
@@ -127,7 +127,7 @@
     border-radius: 10px;
     padding: 10px 12px;
     color: var(--text);
-    font-size: 20px;
+    font-size: 15px;
     outline: none;
   }
   footer {
@@ -303,7 +303,7 @@
   const HISTORY_PREFIX = 'history-';   // 每月一個檔：history-2026-12.json
 
   // 到 Google Cloud Console 建立 OAuth 用戶端 ID 後，把下面這行換成你自己的值
-  const CLIENT_ID = '請貼上你的 Client ID（xxxx.apps.googleusercontent.com）';
+  const CLIENT_ID = '286123585659-6gsvvfkvk0ophivc5h0viiuvft8rh3oi.apps.googleusercontent.com';
   const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 
   const $ = id => document.getElementById(id);
@@ -326,13 +326,27 @@
   // 這樣電腦與手機同時修改時可以逐筆合併，不會整份互相覆蓋。
   const TOMBSTONE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
+  // 新的排最上面
   function sortItems(items) {
-    return items.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return items.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  }
+
+  // 一次性調整：改成「新的在上」之前匯入的那批記事，是照畫面由上到下的順序建立的，
+  // 直接反過來排會整批上下顛倒。把它們的建立時間對著 FLIP_LOW 鏡射到更早，維持原本的上下順序。
+  // 鏡射後的時間落在 FLIP_LOW 之前，所以重複執行不會再動到。
+  const FLIP_LOW = Date.UTC(2026, 11, 25, 16);   // 台灣時間 2026-12-26 00:00
+  const FLIP_HIGH = 1798304998000;                 // 改版當下
+  function flipLegacy(it) {
+    if (it.createdAt >= FLIP_LOW && it.createdAt < FLIP_HIGH) {
+      it.createdAt = 2 * FLIP_LOW - it.createdAt;
+      it.updatedAt = Math.max(it.updatedAt + 1, FLIP_HIGH);
+    }
+    return it;
   }
 
   function normalize(d) {
     const top = (d && d.updatedAt) || 0;
-    const items = (d && Array.isArray(d.items) ? d.items : []).filter(it => it && it.id).map(it => ({
+    const items = (d && Array.isArray(d.items) ? d.items : []).filter(it => it && it.id).map(it => flipLegacy({
       id: String(it.id),
       text: String(it.text || ''),
       done: !!it.done,
@@ -456,12 +470,30 @@
 
   addInput.addEventListener('keydown', e => {
     if (e.key === 'Enter' && addInput.value.trim()) {
-      const now = Date.now();
-      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false, createdAt: now, updatedAt: now, deleted: false, doneAt: 0 });
+      addItems([addInput.value]);
       addInput.value = '';
-      persist();
     }
     if (e.key === 'Escape') hideAdd();
+  });
+
+  function addItems(texts) {
+    // 新的排最上面：貼上多行時由最後一行往回加，第一行才會在最上面
+    let now = Date.now();
+    for (const t of texts.slice().reverse()) {
+      const text = t.trim();
+      if (!text) continue;
+      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text, done: false, createdAt: now, updatedAt: now, deleted: false, doneAt: 0 });
+      now++;   // 讓一次加入的多筆維持原本的順序
+    }
+    persist();
+  }
+
+  // 貼上多行文字時，每一行各自成為一筆
+  addInput.addEventListener('paste', e => {
+    const lines = (e.clipboardData ? e.clipboardData.getData('text') : '').split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) return;
+    e.preventDefault();
+    addItems(lines);
   });
   addInput.addEventListener('blur', () => { if (!addInput.value.trim()) hideAdd(); });
   function hideAdd() {
@@ -528,6 +560,13 @@
   function updateAuthUI(signedIn) {
     if (signedIn) {
       authStatus.innerHTML = '已登入：<b>Google 帳號</b>';
+      // 顯示是哪個帳號，方便確認電腦和手機登入的是同一個
+      driveFetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)').then(r => {
+        if (r && r.user && r.user.emailAddress && accessToken) {
+          authStatus.innerHTML = '已登入：<b></b>';
+          authStatus.querySelector('b').textContent = r.user.emailAddress;
+        }
+      }).catch(() => {});
       signInBtn.style.display = 'none';
       signOutBtn.style.display = 'block';
     } else {
@@ -650,7 +689,7 @@
       else if (!remote || JSON.stringify(remote.items) !== JSON.stringify(data.items)) await updateFile(fileId, payload);
       localStorage.setItem(FILE_ID_KEY, fileId);
       await archive();
-      setStatus('已同步 ' + timeStr());
+      setStatus('已同步 ' + timeStr() + '・' + data.items.filter(it => !it.deleted).length + ' 筆');
     } catch (e) {
       if (e.status === 401) {
         // 存取權杖過期（約 1 小時）：試著靜默重新取得
@@ -672,6 +711,11 @@
   function pad(n) { return String(n).padStart(2, '0'); }
   function monthKey(ts) { const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
 
+  // 紀錄裡每筆留下：內容、新增時間、完成時間。舊紀錄沒有新增時間，從 id 開頭的時間戳推回來
+  function histEntry(it) {
+    return { id: it.id, text: String(it.text || ''), createdAt: it.createdAt || parseInt(it.id, 10) || 0, doneAt: it.doneAt };
+  }
+
   function parseHistory(raw) {
     if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = null; } }
     return (raw && Array.isArray(raw.items) ? raw.items : []).filter(it => it && it.id && it.doneAt);
@@ -682,7 +726,7 @@
     const ids = await listFileIds(HISTORY_PREFIX + month + '.json');
     const map = new Map();
     for (const id of ids) {
-      for (const it of parseHistory(await readFile(id))) map.set(it.id, { id: it.id, text: String(it.text || ''), doneAt: it.doneAt });
+      for (const it of parseHistory(await readFile(id))) map.set(it.id, histEntry(it));
     }
     return { ids, map };
   }
@@ -690,7 +734,7 @@
   async function writeHistory(month, notes) {
     const { ids, map } = await readHistory(month);
     const before = map.size;
-    for (const it of notes) if (!map.has(it.id)) map.set(it.id, { id: it.id, text: it.text, doneAt: it.doneAt });
+    for (const it of notes) if (!map.has(it.id)) map.set(it.id, histEntry(it));
     const items = [...map.values()].sort((a, b) => a.doneAt - b.doneAt);
     const content = JSON.stringify({ month, items });
     if (!ids.length) {
@@ -724,7 +768,7 @@
   function localDone(month) {
     return data.items
       .filter(it => it.done && it.doneAt && (!month || monthKey(it.doneAt) === month))
-      .map(it => ({ id: it.id, text: it.text, doneAt: it.doneAt }));
+      .map(histEntry);
   }
 
   async function loadMonth(month) {
@@ -788,14 +832,15 @@
 
   function downloadCsv(items, name) {
     const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
-    const lines = ['完成日期,完成時間,星期,內容'];
+    const lines = ['完成日期,完成時間,星期,內容,新增日期,新增時間'];
     for (const it of items) {
       const d = new Date(it.doneAt);
       lines.push([
         d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
         pad(d.getHours()) + ':' + pad(d.getMinutes()),
         WEEK[d.getDay()],
-        esc(it.text)
+        esc(it.text),
+        ...(it.createdAt ? (c => [c.getFullYear() + '-' + pad(c.getMonth() + 1) + '-' + pad(c.getDate()), pad(c.getHours()) + ':' + pad(c.getMinutes())])(new Date(it.createdAt)) : ['', ''])
       ].join(','));
     }
     // 開頭的 BOM 讓 Excel 正確辨識中文
@@ -818,7 +863,7 @@
         const q = encodeURIComponent("name contains '" + HISTORY_PREFIX + "' and trashed=false");
         const json = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1000&fields=files(id)&q=' + q);
         for (const f of json.files || []) {
-          for (const it of parseHistory(await readFile(f.id))) map.set(it.id, { id: it.id, text: String(it.text || ''), doneAt: it.doneAt });
+          for (const it of parseHistory(await readFile(f.id))) map.set(it.id, histEntry(it));
         }
       }
       for (const it of localDone(null)) if (!map.has(it.id)) map.set(it.id, it);

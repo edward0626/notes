@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
 import android.net.Uri
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -36,6 +37,8 @@ class NotesWidgetProvider : AppWidgetProvider() {
                 refresh(ctx)
                 Sync.request(ctx)
             }
+            // App 更新後桌面上的小工具有時不會被系統重畫（清單變空白），自己補畫一次
+            Intent.ACTION_MY_PACKAGE_REPLACED -> refresh(ctx)
             ACTION_SYNC -> {
                 refresh(ctx)
                 Sync.request(ctx)
@@ -71,6 +74,14 @@ class NotesWidgetProvider : AppWidgetProvider() {
             views.setRemoteAdapter(R.id.widget_list, service)
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
             views.setTextViewText(R.id.widget_status, DriveSync.status(ctx))
+            // 尺寸也用程式再設一次：App 更新後，桌面上已經放好的小工具會沿用舊的版面物件，
+            // 只改 XML 不會生效，要這樣才會立刻套用
+            views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_DIP, 18f)
+            val d = ctx.resources.displayMetrics.density
+            views.setViewPadding(
+                R.id.widget_root,
+                (14 * d + 0.5f).toInt(), (6 * d + 0.5f).toInt(), (4 * d + 0.5f).toInt(), (4 * d + 0.5f).toInt()
+            )
 
             val add = PendingIntent.getActivity(
                 ctx, 0,
@@ -119,6 +130,9 @@ class NotesWidgetService : RemoteViewsService() {
             val note = items.getOrNull(position) ?: return null
             val row = RemoteViews(ctx.packageName, R.layout.widget_row)
             row.setTextViewText(R.id.row_text, note.text)
+            row.setTextViewTextSize(R.id.row_text, TypedValue.COMPLEX_UNIT_DIP, 15f)
+            val pad = (5 * ctx.resources.displayMetrics.density + 0.5f).toInt()
+            row.setViewPadding(R.id.row_main, 0, pad, 0, pad)
             row.setTextColor(R.id.row_text, ctx.getColor(if (note.done) R.color.text_done else R.color.text))
             row.setInt(
                 R.id.row_text, "setPaintFlags",

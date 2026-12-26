@@ -1,5 +1,5 @@
 // 簡易離線快取：靜態檔 cache-first，改版時更新 CACHE 名稱即可
-const CACHE = 'daily-notes-v4';
+const CACHE = 'daily-notes-v6';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {

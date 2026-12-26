@@ -4,14 +4,14 @@
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:paddingStart="4dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="12dp">
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
 
     <View
         android:id="@+id/row_dot"
-        android:layout_width="8dp"
-        android:layout_height="8dp"
-        android:layout_marginTop="11dp"
+        android:layout_width="6dp"
+        android:layout_height="6dp"
+        android:layout_marginTop="8dp"
         android:layout_marginEnd="12dp"
         android:background="@drawable/dot" />
 
@@ -21,7 +21,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:textColor="@color/text"
-        android:textSize="22sp" />
+        android:textSize="16sp" />
 
     <TextView
         android:id="@+id/row_delete"
@@ -31,5 +31,5 @@
         android:gravity="center"
         android:text="✕"
         android:textColor="@color/text_done"
-        android:textSize="18sp" />
+        android:textSize="15sp" />
 </LinearLayout>

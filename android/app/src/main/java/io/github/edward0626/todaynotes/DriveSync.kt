@@ -26,6 +26,7 @@ object DriveSync {
     private const val KEY_FILE_ID = "fileId"
     private const val KEY_STATUS = "status"
     private const val KEY_ARCHIVED = "archived"
+    private const val KEY_DETAIL = "detail"
     private const val HISTORY_PREFIX = "history-"   // 每月一個檔：history-2026-12.json
 
     enum class Outcome { OK, NOT_SIGNED_IN, ERROR }
@@ -42,13 +43,16 @@ object DriveSync {
 
     fun setSignedIn(ctx: Context, signedIn: Boolean) {
         val e = prefs(ctx).edit().putBoolean(KEY_SIGNED_IN, signedIn)
-        if (!signedIn) e.remove(KEY_FILE_ID).remove(KEY_ARCHIVED).putString(KEY_STATUS, "尚未登入")
+        if (!signedIn) e.remove(KEY_FILE_ID).remove(KEY_ARCHIVED).remove(KEY_DETAIL).putString(KEY_STATUS, "尚未登入")
         e.apply()
     }
 
     /** 顯示在畫面與小工具上的同步狀態文字。 */
     fun status(ctx: Context): String =
         prefs(ctx).getString(KEY_STATUS, null) ?: if (isSignedIn(ctx)) "" else "尚未登入"
+
+    /** 上次同步的細節：登入的帳號、雲端檔案裡有幾筆。用來確認手機和電腦是不是同一個帳號、同一份資料。 */
+    fun detail(ctx: Context): String = prefs(ctx).getString(KEY_DETAIL, "") ?: ""
 
     private fun setStatus(ctx: Context, s: String) = prefs(ctx).edit().putString(KEY_STATUS, s).apply()
 
@@ -104,6 +108,19 @@ object DriveSync {
                 }
             }
         }
+        val cloud = if (remote == null) "雲端原本沒有資料檔" else {
+            val arr = JSONObject(remote).optJSONArray("items")
+            var n = 0
+            if (arr != null) for (i in 0 until arr.length()) {
+                if (arr.optJSONObject(i)?.optBoolean("deleted", false) == false) n++
+            }
+            "雲端 $n 筆"
+        }
+        val email = runCatching {
+            JSONObject(http("GET", "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)", tk))
+                .getJSONObject("user").getString("emailAddress")
+        }.getOrDefault("帳號不明")
+        p.edit().putString(KEY_DETAIL, "$email・$cloud").apply()
         val (merged, needUpload) = Store.mergeRemote(ctx, remote)
         if (fileId == null) {
             fileId = createFile(tk, merged)
@@ -153,7 +170,7 @@ object DriveSync {
         val before = byId.size
         for (n in notes) {
             if (!byId.containsKey(n.id)) {
-                byId[n.id] = JSONObject().put("id", n.id).put("text", n.text).put("doneAt", n.doneAt)
+                byId[n.id] = JSONObject().put("id", n.id).put("text", n.text).put("createdAt", n.createdAt).put("doneAt", n.doneAt)
             }
         }
         val items = org.json.JSONArray()

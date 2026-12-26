@@ -69,8 +69,13 @@ class MainActivity : Activity() {
         items = Store.visible(this)
         adapter.notifyDataSetChanged()
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        status.text = DriveSync.status(this)
+        status.text = statusText()
         accountBtn.setText(if (DriveSync.isSignedIn(this)) R.string.sign_out else R.string.sign_in)
+    }
+
+    private fun statusText(): String {
+        val detail = DriveSync.detail(this)
+        return if (detail.isEmpty()) DriveSync.status(this) else DriveSync.status(this) + "\n" + detail
     }
 
     /** 本機資料有變動：重畫畫面與小工具，並排背景同步。 */
@@ -82,7 +87,7 @@ class MainActivity : Activity() {
 
     private fun syncNow() {
         if (!DriveSync.isSignedIn(this)) {
-            status.text = DriveSync.status(this)
+            status.text = statusText()
             return
         }
         status.text = "同步中…"

@@ -42,13 +42,13 @@ object Store {
         data.items.filter { !it.deleted }
     }
 
-    fun add(ctx: Context, text: String) = synchronized(lock) {
+    fun add(ctx: Context, text: String, done: Boolean = false) = synchronized(lock) {
         val t = text.trim()
         if (t.isEmpty()) return@synchronized
         val now = System.currentTimeMillis()
         val id = now.toString() + "-" + java.lang.Long.toString((Math.random() * 60466176).toLong(), 36)
         val data = loadRolled(ctx)
-        save(ctx, data.copy(items = data.items + Note(id, t, false, now, now, false)))
+        save(ctx, data.copy(items = sorted(data.items + Note(id, t, done, now, now, false, if (done) now else 0))))
     }
 
     fun toggle(ctx: Context, id: String) = change(ctx, id) {
@@ -76,7 +76,8 @@ object Store {
      */
     fun mergeRemote(ctx: Context, remoteJson: String?): Pair<String, Boolean> = synchronized(lock) {
         val local = loadRolled(ctx)
-        val remote = remoteJson?.let { runCatching { parse(it) }.getOrNull() }
+        // 雲端有檔案卻讀不懂時直接丟例外中止同步，絕不能把它當成「雲端是空的」而覆蓋掉
+        val remote = remoteJson?.let { parse(it) }
         if (remote == null) {
             return@synchronized Pair(toJson(local), true)
         }
@@ -101,8 +102,19 @@ object Store {
         else -> a
     }
 
+    // 一次性調整，和網頁版 index.html 的 flipLegacy 完全相同（兩邊的常數必須一致）：
+    // 改成「新的在上」之前匯入的那批記事是照畫面由上到下建立的，把建立時間對著 FLIP_LOW 鏡射到更早，
+    // 維持原本的上下順序。鏡射後落在 FLIP_LOW 之前，重複執行不會再動到。
+    private const val FLIP_LOW = 1798214400000L   // 台灣時間 2026-12-26 00:00
+    private const val FLIP_HIGH = 1798304998000L  // 改版當下
+    private fun flipLegacy(n: Note): Note =
+        if (n.createdAt >= FLIP_LOW && n.createdAt < FLIP_HIGH)
+            n.copy(createdAt = 2 * FLIP_LOW - n.createdAt, updatedAt = maxOf(n.updatedAt + 1, FLIP_HIGH))
+        else n
+
     private fun sorted(items: Collection<Note>): List<Note> =
-        items.sortedWith(compareBy<Note> { it.createdAt }.thenBy { it.id })
+        // 新的排最上面
+        items.sortedWith(compareByDescending<Note> { it.createdAt }.thenByDescending { it.id })
 
     /** 今天 00:00 以前就完成的項目清掉（標成墓碑）。沒有變動時回傳原物件。 */
     private fun rollover(data: NotesData): NotesData {
@@ -164,14 +176,16 @@ object Store {
             val done = it.optBoolean("done", false)
             val updatedAt = it.optLong("updatedAt", topUpdated)
             items.add(
-                Note(
-                    id = id,
-                    text = it.optString("text"),
-                    done = done,
-                    createdAt = it.optLong("createdAt", fromId),
-                    updatedAt = updatedAt,
-                    deleted = it.optBoolean("deleted", false),
-                    doneAt = if (!done) 0 else it.optLong("doneAt", 0).takeIf { v -> v > 0 } ?: updatedAt
+                flipLegacy(
+                    Note(
+                        id = id,
+                        text = it.optString("text"),
+                        done = done,
+                        createdAt = it.optLong("createdAt", fromId),
+                        updatedAt = updatedAt,
+                        deleted = it.optBoolean("deleted", false),
+                        doneAt = if (!done) 0 else it.optLong("doneAt", 0).takeIf { v -> v > 0 } ?: updatedAt
+                    )
                 )
             )
         }

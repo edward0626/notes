@@ -16,7 +16,9 @@ data class Note(
     val done: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
-    val deleted: Boolean
+    val deleted: Boolean,
+    /** 完成的時間（未完成為 0）。清單清掉後靠它歸檔到當月的完成紀錄。 */
+    val doneAt: Long = 0
 )
 
 data class NotesData(val date: String, val items: List<Note>)
@@ -49,7 +51,14 @@ object Store {
         save(ctx, data.copy(items = data.items + Note(id, t, false, now, now, false)))
     }
 
-    fun toggle(ctx: Context, id: String) = change(ctx, id) { it.copy(done = !it.done) }
+    fun toggle(ctx: Context, id: String) = change(ctx, id) {
+        it.copy(done = !it.done, doneAt = if (it.done) 0 else System.currentTimeMillis())
+    }
+
+    /** 已完成、且已從清單消失的項目：同步時要寫進各月的完成紀錄。 */
+    fun archiveCandidates(ctx: Context): List<Note> = synchronized(lock) {
+        load(ctx).items.filter { it.deleted && it.done && it.doneAt > 0 }
+    }
 
     fun delete(ctx: Context, id: String) = change(ctx, id) { it.copy(deleted = true) }
 
@@ -152,14 +161,17 @@ object Store {
             if (id.isEmpty()) continue
             // 舊版網頁資料沒有 createdAt / updatedAt：從 id 開頭的時間戳推回來
             val fromId = id.substringBefore('-').toLongOrNull() ?: 0L
+            val done = it.optBoolean("done", false)
+            val updatedAt = it.optLong("updatedAt", topUpdated)
             items.add(
                 Note(
                     id = id,
                     text = it.optString("text"),
-                    done = it.optBoolean("done", false),
+                    done = done,
                     createdAt = it.optLong("createdAt", fromId),
-                    updatedAt = it.optLong("updatedAt", topUpdated),
-                    deleted = it.optBoolean("deleted", false)
+                    updatedAt = updatedAt,
+                    deleted = it.optBoolean("deleted", false),
+                    doneAt = if (!done) 0 else it.optLong("doneAt", 0).takeIf { v -> v > 0 } ?: updatedAt
                 )
             )
         }
@@ -177,7 +189,8 @@ object Store {
             o.put("done", n.done)
             o.put("createdAt", n.createdAt)
             o.put("updatedAt", n.updatedAt)
-            if (n.deleted) o.put("deleted", true)
+            o.put("deleted", n.deleted)
+            o.put("doneAt", n.doneAt)
             arr.put(o)
         }
         val o = JSONObject()

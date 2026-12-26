@@ -25,6 +25,8 @@ object DriveSync {
     private const val KEY_SIGNED_IN = "signedIn"
     private const val KEY_FILE_ID = "fileId"
     private const val KEY_STATUS = "status"
+    private const val KEY_ARCHIVED = "archived"
+    private const val HISTORY_PREFIX = "history-"   // 每月一個檔：history-2026-12.json
 
     enum class Outcome { OK, NOT_SIGNED_IN, ERROR }
 
@@ -40,7 +42,7 @@ object DriveSync {
 
     fun setSignedIn(ctx: Context, signedIn: Boolean) {
         val e = prefs(ctx).edit().putBoolean(KEY_SIGNED_IN, signedIn)
-        if (!signedIn) e.remove(KEY_FILE_ID).putString(KEY_STATUS, "尚未登入")
+        if (!signedIn) e.remove(KEY_FILE_ID).remove(KEY_ARCHIVED).putString(KEY_STATUS, "尚未登入")
         e.apply()
     }
 
@@ -112,21 +114,80 @@ object DriveSync {
             )
         }
         p.edit().putString(KEY_FILE_ID, fileId).apply()
+        archive(ctx, tk)
     }
 
-    private fun findFileId(tk: String): String? {
-        val q = URLEncoder.encode("name='$FILE_NAME' and trashed=false", "UTF-8")
+    // ── 完成紀錄 ─────────────────────────
+    // 已完成的項目從清單消失後（隔天自動清除，或按 ✕），寫進當月的
+    // history-YYYY-MM.json，永久保留。格式與網頁版相同，網頁的「紀錄」頁會讀它。
+
+    private fun archive(ctx: Context, tk: String) {
+        val p = prefs(ctx)
+        val archived = HashSet(p.getStringSet(KEY_ARCHIVED, emptySet()) ?: emptySet())
+        val gone = Store.archiveCandidates(ctx)
+        val monthFmt = java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US)
+        val pending = gone.filter { it.id !in archived }.groupBy { monthFmt.format(java.util.Date(it.doneAt)) }
+        for ((month, notes) in pending) {
+            writeHistory(tk, month, notes)
+            archived.addAll(notes.map { it.id })
+        }
+        // 只需要記住還留在本機資料裡的那些
+        archived.retainAll(gone.map { it.id }.toSet())
+        p.edit().putStringSet(KEY_ARCHIVED, archived).apply()
+    }
+
+    private fun writeHistory(tk: String, month: String, notes: List<Note>) {
+        val name = "$HISTORY_PREFIX$month.json"
+        // 萬一兩台裝置同時建了同名檔，全部讀進來合併成一個
+        val ids = listFileIds(tk, name)
+        val byId = HashMap<String, JSONObject>()
+        for (id in ids) {
+            val text = http("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media", tk)
+            val arr = runCatching { JSONObject(text).optJSONArray("items") }.getOrNull() ?: continue
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val itemId = o.optString("id")
+                if (itemId.isNotEmpty() && o.optLong("doneAt", 0) > 0) byId[itemId] = o
+            }
+        }
+        val before = byId.size
+        for (n in notes) {
+            if (!byId.containsKey(n.id)) {
+                byId[n.id] = JSONObject().put("id", n.id).put("text", n.text).put("doneAt", n.doneAt)
+            }
+        }
+        val items = org.json.JSONArray()
+        for (o in byId.values.sortedBy { it.optLong("doneAt") }) items.put(o)
+        val content = JSONObject().put("month", month).put("items", items).toString()
+        if (ids.isEmpty()) {
+            createFile(tk, content, name)
+        } else if (byId.size != before || ids.size > 1) {
+            http(
+                "PATCH", "https://www.googleapis.com/upload/drive/v3/files/${ids[0]}?uploadType=media",
+                tk, "application/json", content
+            )
+            for (extra in ids.drop(1)) http("DELETE", "https://www.googleapis.com/drive/v3/files/$extra", tk)
+        }
+    }
+
+    // ── Drive REST ─────────────────────────
+
+    private fun listFileIds(tk: String, name: String): List<String> {
+        val q = URLEncoder.encode("name='$name' and trashed=false", "UTF-8")
         val body = http(
             "GET",
-            "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&q=$q", tk
+            "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=createdTime&fields=files(id)&q=$q",
+            tk
         )
-        val files = JSONObject(body).optJSONArray("files") ?: return null
-        return if (files.length() > 0) files.getJSONObject(0).getString("id") else null
+        val files = JSONObject(body).optJSONArray("files") ?: return emptyList()
+        return (0 until files.length()).map { files.getJSONObject(it).getString("id") }
     }
 
-    private fun createFile(tk: String, content: String): String {
+    private fun findFileId(tk: String): String? = listFileIds(tk, FILE_NAME).firstOrNull()
+
+    private fun createFile(tk: String, content: String, name: String = FILE_NAME): String {
         val boundary = "daily-notes-boundary"
-        val metadata = JSONObject().put("name", FILE_NAME)
+        val metadata = JSONObject().put("name", name)
             .put("parents", org.json.JSONArray().put("appDataFolder"))
         val body = "--$boundary\r\nContent-Type: application/json\r\n\r\n$metadata" +
                 "\r\n--$boundary\r\nContent-Type: application/json\r\n\r\n$content" +

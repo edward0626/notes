@@ -171,6 +171,73 @@
   #signInBtn { background: var(--accent); color: #fff; }
   #signOutBtn, #closeBtn { background: #2a2e37; color: var(--text); }
   #panel .hint { font-size: 12px; color: var(--text-done); margin-top: 16px; line-height: 1.5; }
+  header .tools { display: flex; align-items: center; gap: 4px; }
+  #historyBtn {
+    background: none;
+    border: none;
+    color: var(--text-done);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 6px 8px;
+  }
+  #historyBtn:hover, #settingsBtn:hover { color: var(--text); }
+  /* 完成紀錄面板 */
+  #histOverlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #histOverlay.show { display: flex; }
+  #histPanel {
+    background: var(--card);
+    border-radius: 20px;
+    padding: 24px;
+    width: 100%;
+    max-width: 520px;
+    max-height: 100%;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+  }
+  #histPanel .nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  #histPanel .nav h2 { font-size: 20px; }
+  #histPanel .nav button {
+    background: #2a2e37;
+    border: none;
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 18px;
+    width: 40px;
+    height: 36px;
+    cursor: pointer;
+  }
+  #histPanel .nav button:disabled { opacity: .3; cursor: default; }
+  #histCount { font-size: 14px; color: var(--text-done); margin-bottom: 12px; }
+  #histCount b { color: var(--text); font-size: 18px; }
+  #histList { overflow-y: auto; flex: 1; min-height: 80px; }
+  #histList .day { font-size: 13px; color: var(--accent); margin: 14px 0 4px; }
+  #histList .day:first-child { margin-top: 0; }
+  #histList .row { display: flex; gap: 12px; padding: 5px 0; font-size: 16px; line-height: 1.35; }
+  #histList .row .time { flex: none; color: var(--text-done); font-size: 13px; width: 44px; padding-top: 2px; }
+  #histList .row .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #histList .none { color: var(--text-done); font-size: 14px; padding: 12px 0; }
+  #histNote { font-size: 12px; color: var(--text-done); margin-top: 12px; line-height: 1.5; min-height: 0; }
+  #histPanel .btns { display: flex; gap: 10px; margin-top: 12px; }
+  #histPanel .btns button {
+    flex: 1;
+    padding: 10px;
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+    cursor: pointer;
+    background: #2a2e37;
+    color: var(--text);
+  }
+  #histPanel .btns button:disabled { opacity: .4; cursor: default; }
 </style>
 </head>
 <body>
@@ -178,7 +245,10 @@
 <div class="card">
   <header>
     <h1 id="title" title="點一下新增">今天</h1>
-    <button id="settingsBtn" aria-label="帳號">⚙</button>
+    <div class="tools">
+      <button id="historyBtn" title="每月完成清單與統計">紀錄</button>
+      <button id="settingsBtn" aria-label="帳號">⚙</button>
+    </div>
   </header>
   <ul id="list"></ul>
   <div id="empty">點「今天」新增一筆記事</div>
@@ -205,12 +275,32 @@
   </div>
 </div>
 
+<div id="histOverlay">
+  <div id="histPanel">
+    <div class="nav">
+      <button id="histPrev" aria-label="上個月">‹</button>
+      <h2 id="histTitle"></h2>
+      <button id="histNext" aria-label="下個月">›</button>
+    </div>
+    <div id="histCount"></div>
+    <div id="histList"></div>
+    <div id="histNote"></div>
+    <div class="btns">
+      <button id="histExportMonth">匯出本月 CSV</button>
+      <button id="histExportAll">匯出全部 CSV</button>
+      <button id="histClose">關閉</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   const STORE_KEY = 'daily-notes-v2';
   const FILE_NAME = 'daily-notes-data.json';
   const FILE_ID_KEY = 'daily-notes-v2-file-id';
   const SIGNED_KEY = 'daily-notes-v2-signed-in';
+  const ARCHIVED_KEY = 'daily-notes-v2-archived';
+  const HISTORY_PREFIX = 'history-';   // 每月一個檔：history-2026-12.json
 
   // 到 Google Cloud Console 建立 OAuth 用戶端 ID 後，把下面這行換成你自己的值
   const CLIENT_ID = '請貼上你的 Client ID（xxxx.apps.googleusercontent.com）';
@@ -249,7 +339,9 @@
       // 舊版資料沒有這兩個欄位：從 id 開頭的時間戳推回來
       createdAt: it.createdAt || parseInt(it.id, 10) || 0,
       updatedAt: it.updatedAt || top,
-      deleted: !!it.deleted
+      deleted: !!it.deleted,
+      // 完成的時間（未完成為 0）。清單清掉後靠它歸檔到當月的完成紀錄
+      doneAt: it.done ? (it.doneAt || it.updatedAt || top) : 0
     }));
     return { date: (d && d.date) || today(), items: sortItems(items), updatedAt: top };
   }
@@ -349,6 +441,7 @@
       if (!longPressed) {
         it.done = !it.done;
         it.updatedAt = Date.now();
+        it.doneAt = it.done ? it.updatedAt : 0;
         persist();
       }
     });
@@ -364,7 +457,7 @@
   addInput.addEventListener('keydown', e => {
     if (e.key === 'Enter' && addInput.value.trim()) {
       const now = Date.now();
-      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false, createdAt: now, updatedAt: now, deleted: false });
+      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text: addInput.value.trim(), done: false, createdAt: now, updatedAt: now, deleted: false, doneAt: 0 });
       addInput.value = '';
       persist();
     }
@@ -454,6 +547,7 @@
     accessToken = null;
     localStorage.removeItem(SIGNED_KEY);
     localStorage.removeItem(FILE_ID_KEY);
+    localStorage.removeItem(ARCHIVED_KEY);
     updateAuthUI(false);
     setStatus('已登出');
   });
@@ -478,15 +572,20 @@
     return body;
   }
 
-  async function findFileId() {
-    const q = encodeURIComponent("name='" + FILE_NAME + "' and trashed=false");
-    const json = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&q=' + q);
-    return json.files && json.files.length ? json.files[0].id : null;
+  async function listFileIds(name) {
+    const q = encodeURIComponent("name='" + name + "' and trashed=false");
+    const json = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=createdTime&fields=files(id)&q=' + q);
+    return (json.files || []).map(f => f.id);
   }
 
-  async function createFile(content) {
+  async function findFileId() {
+    const ids = await listFileIds(FILE_NAME);
+    return ids.length ? ids[0] : null;
+  }
+
+  async function createFile(content, name = FILE_NAME) {
     const boundary = 'daily-notes-boundary';
-    const metadata = { name: FILE_NAME, parents: ['appDataFolder'] };
+    const metadata = { name, parents: ['appDataFolder'] };
     const body =
       '--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + JSON.stringify(metadata) +
       '\r\n--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + content +
@@ -497,6 +596,10 @@
       body
     });
     return json.id;
+  }
+
+  async function deleteFile(fileId) {
+    await driveFetch('https://www.googleapis.com/drive/v3/files/' + fileId, { method: 'DELETE' });
   }
 
   async function updateFile(fileId, content) {
@@ -546,6 +649,7 @@
       if (!fileId) fileId = await createFile(payload);
       else if (!remote || JSON.stringify(remote.items) !== JSON.stringify(data.items)) await updateFile(fileId, payload);
       localStorage.setItem(FILE_ID_KEY, fileId);
+      await archive();
       setStatus('已同步 ' + timeStr());
     } catch (e) {
       if (e.status === 401) {
@@ -561,6 +665,184 @@
       if (syncAgain) { syncAgain = false; schedulePush(); }
     }
   }
+
+  // ── 完成紀錄 ─────────────────────────
+  // 已完成的項目從「今天」清單消失後（隔天自動清除，或按 ✕），
+  // 會寫進當月的 history-YYYY-MM.json，永久保留在同一個雲端隱藏空間。
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function monthKey(ts) { const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+
+  function parseHistory(raw) {
+    if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (e) { raw = null; } }
+    return (raw && Array.isArray(raw.items) ? raw.items : []).filter(it => it && it.id && it.doneAt);
+  }
+
+  // 讀某個月的紀錄。萬一兩台裝置同時建了同名檔，全部讀進來合併
+  async function readHistory(month) {
+    const ids = await listFileIds(HISTORY_PREFIX + month + '.json');
+    const map = new Map();
+    for (const id of ids) {
+      for (const it of parseHistory(await readFile(id))) map.set(it.id, { id: it.id, text: String(it.text || ''), doneAt: it.doneAt });
+    }
+    return { ids, map };
+  }
+
+  async function writeHistory(month, notes) {
+    const { ids, map } = await readHistory(month);
+    const before = map.size;
+    for (const it of notes) if (!map.has(it.id)) map.set(it.id, { id: it.id, text: it.text, doneAt: it.doneAt });
+    const items = [...map.values()].sort((a, b) => a.doneAt - b.doneAt);
+    const content = JSON.stringify({ month, items });
+    if (!ids.length) {
+      await createFile(content, HISTORY_PREFIX + month + '.json');
+    } else if (map.size !== before || ids.length > 1) {
+      await updateFile(ids[0], content);
+      for (const extra of ids.slice(1)) await deleteFile(extra);
+    }
+  }
+
+  // 把「已完成且已從清單消失」的項目寫進各月紀錄；記住寫過哪些，下次不重做
+  async function archive() {
+    const gone = data.items.filter(it => it.deleted && it.done && it.doneAt);
+    let archived;
+    try { archived = new Set(JSON.parse(localStorage.getItem(ARCHIVED_KEY) || '[]')); } catch (e) { archived = new Set(); }
+    const byMonth = {};
+    for (const it of gone) {
+      if (archived.has(it.id)) continue;
+      const m = monthKey(it.doneAt);
+      (byMonth[m] = byMonth[m] || []).push(it);
+    }
+    for (const m of Object.keys(byMonth)) {
+      await writeHistory(m, byMonth[m]);
+      for (const it of byMonth[m]) archived.add(it.id);
+    }
+    const live = new Set(gone.map(it => it.id));
+    localStorage.setItem(ARCHIVED_KEY, JSON.stringify([...archived].filter(id => live.has(id))));
+  }
+
+  // 這台裝置上還看得到的完成項目（今天剛完成的、以及 30 天內清掉的）
+  function localDone(month) {
+    return data.items
+      .filter(it => it.done && it.doneAt && (!month || monthKey(it.doneAt) === month))
+      .map(it => ({ id: it.id, text: it.text, doneAt: it.doneAt }));
+  }
+
+  async function loadMonth(month) {
+    let map = new Map(), error = null;
+    if (accessToken) {
+      try { map = (await readHistory(month)).map; } catch (e) { error = e.message; }
+    }
+    for (const it of localDone(month)) if (!map.has(it.id)) map.set(it.id, it);
+    return { items: [...map.values()].sort((a, b) => a.doneAt - b.doneAt), error };
+  }
+
+  const histOverlay = $('histOverlay'), histList = $('histList');
+  const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+  let histMonth = monthKey(Date.now());
+  let histItems = [];
+  let histSeq = 0;
+
+  async function showHistory() {
+    const seq = ++histSeq;
+    const [y, m] = histMonth.split('-').map(Number);
+    $('histTitle').textContent = y + ' 年 ' + m + ' 月';
+    $('histNext').disabled = histMonth >= monthKey(Date.now());
+    $('histCount').textContent = '讀取中…';
+    histList.innerHTML = '';
+    const { items, error } = await loadMonth(histMonth);
+    if (seq !== histSeq) return;   // 使用者已經切到別的月份
+    histItems = items;
+    $('histCount').innerHTML = '本月完成 <b>' + items.length + '</b> 筆';
+    $('histExportMonth').disabled = !items.length;
+    $('histNote').textContent = error ? '雲端紀錄讀取失敗（' + error + '），以下只有這台裝置上的資料。'
+      : accessToken ? '' : '尚未登入：只顯示這台裝置最近 30 天內的完成項目。登入後才會永久保存並顯示完整紀錄。';
+    if (!items.length) {
+      histList.innerHTML = '<div class="none">這個月沒有完成紀錄</div>';
+      return;
+    }
+    let lastDay = '';
+    for (const it of items) {
+      const d = new Date(it.doneAt);
+      const day = (d.getMonth() + 1) + '/' + d.getDate() + '（' + WEEK[d.getDay()] + '）';
+      if (day !== lastDay) {
+        lastDay = day;
+        const h = document.createElement('div');
+        h.className = 'day';
+        h.textContent = day + '　' + items.filter(x => new Date(x.doneAt).toDateString() === d.toDateString()).length + ' 筆';
+        histList.appendChild(h);
+      }
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<span class="time"></span><span class="txt"></span>';
+      row.querySelector('.time').textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      row.querySelector('.txt').textContent = it.text;
+      histList.appendChild(row);
+    }
+  }
+
+  function shiftMonth(delta) {
+    const [y, m] = histMonth.split('-').map(Number);
+    histMonth = monthKey(new Date(y, m - 1 + delta, 1).getTime());
+    showHistory();
+  }
+
+  function downloadCsv(items, name) {
+    const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
+    const lines = ['完成日期,完成時間,星期,內容'];
+    for (const it of items) {
+      const d = new Date(it.doneAt);
+      lines.push([
+        d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+        pad(d.getHours()) + ':' + pad(d.getMinutes()),
+        WEEK[d.getDay()],
+        esc(it.text)
+      ].join(','));
+    }
+    // 開頭的 BOM 讓 Excel 正確辨識中文
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function exportAll() {
+    const btn = $('histExportAll');
+    btn.disabled = true;
+    try {
+      const map = new Map();
+      if (accessToken) {
+        const q = encodeURIComponent("name contains '" + HISTORY_PREFIX + "' and trashed=false");
+        const json = await driveFetch('https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1000&fields=files(id)&q=' + q);
+        for (const f of json.files || []) {
+          for (const it of parseHistory(await readFile(f.id))) map.set(it.id, { id: it.id, text: String(it.text || ''), doneAt: it.doneAt });
+        }
+      }
+      for (const it of localDone(null)) if (!map.has(it.id)) map.set(it.id, it);
+      const items = [...map.values()].sort((a, b) => a.doneAt - b.doneAt);
+      if (!items.length) { $('histNote').textContent = '目前沒有任何完成紀錄可匯出。'; return; }
+      downloadCsv(items, '今日記事-完成紀錄-全部.csv');
+    } catch (e) {
+      $('histNote').textContent = '匯出失敗（' + e.message + '）';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $('historyBtn').addEventListener('click', () => {
+    histMonth = monthKey(Date.now());
+    histOverlay.classList.add('show');
+    showHistory();
+  });
+  $('histPrev').addEventListener('click', () => shiftMonth(-1));
+  $('histNext').addEventListener('click', () => shiftMonth(1));
+  $('histExportMonth').addEventListener('click', () => downloadCsv(histItems, '今日記事-完成紀錄-' + histMonth + '.csv'));
+  $('histExportAll').addEventListener('click', exportAll);
+  $('histClose').addEventListener('click', () => histOverlay.classList.remove('show'));
+  histOverlay.addEventListener('click', e => { if (e.target === histOverlay) histOverlay.classList.remove('show'); });
 
   // ── 啟動 ─────────────────────────
   if (rollover(data)) persist(); else render();

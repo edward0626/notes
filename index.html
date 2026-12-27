@@ -50,6 +50,7 @@
     font-size: 28px;
     font-weight: 600;
     cursor: pointer;
+    -webkit-user-select: none;
     user-select: none;
   }
   h1:active { opacity: .6; }
@@ -74,6 +75,7 @@
     font-size: 15px;
     line-height: 1.35;
     cursor: pointer;
+    -webkit-user-select: none;
     user-select: none;
   }
   #list li .dot {
@@ -107,28 +109,63 @@
     padding: 16px 4px;
     display: none;
   }
-  #addRow {
+  /* 新增事項對話框（和手機小工具跳出的一樣） */
+  #addOverlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.5);
     display: none;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 4px;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 18vh 16px 16px;
+    z-index: 10;
   }
-  #addRow .dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--dot);
-  }
-  #addInput {
-    flex: 1;
-    background: #2a2e37;
-    border: none;
-    border-radius: 10px;
-    padding: 10px 12px;
+  #addOverlay.show { display: flex; }
+  #addPanel {
+    background: #3a3d44;
+    border-radius: 6px;
+    padding: 28px 28px 12px;
+    width: 100%;
+    max-width: 420px;
     color: var(--text);
-    font-size: 15px;
+    box-shadow: 0 8px 32px rgba(0,0,0,.45);
+  }
+  #addPanel h2 { font-size: 22px; font-weight: 400; margin-bottom: 18px; }
+  #addInput {
+    width: 100%;
+    background: none;
+    border: none;
+    border-bottom: 2px solid #7fd1c7;
+    border-radius: 0;
+    padding: 6px 0;
+    color: var(--text);
+    /* 至少 16px：iPhone 的 Safari 遇到更小的輸入框會自動把整頁放大 */
+    font-size: 18px;
+    font-family: inherit;
     outline: none;
+    -webkit-appearance: none;
+  }
+  #addInput::placeholder { color: var(--text-done); }
+  #addPanel label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+    font-size: 17px;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #addDone { width: 20px; height: 20px; accent-color: #7fd1c7; }
+  #addPanel .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  #addPanel .acts button {
+    background: none;
+    border: none;
+    color: #7fd1c7;
+    font-size: 16px;
+    font-family: inherit;
+    padding: 12px 16px;
+    cursor: pointer;
   }
   footer {
     margin-top: 8px;
@@ -252,10 +289,6 @@
   </header>
   <ul id="list"></ul>
   <div id="empty">點「今天」新增一筆記事</div>
-  <div id="addRow">
-    <span class="dot"></span>
-    <input id="addInput" type="text" placeholder="輸入後按 Enter" autocomplete="off">
-  </div>
   <footer id="status"></footer>
 </div>
 
@@ -270,7 +303,19 @@
     </div>
     <div class="hint">
       登入後，資料會寫入你自己 Google 帳號裡「應用程式資料」的隱藏空間（drive.appdata），只有這個 App 能存取，不會出現在你 Drive 的檔案清單中，其他任何檔案也一律看不到、動不到。<br><br>
-      操作：點「今天」新增、點項目切換完成（隔天自動清除）、已完成的項目點右邊 ✕ 刪除（或長按任一項目刪除）。
+      操作：點「今天」新增（可一次貼上多行）、點項目切換完成（隔天自動清除）、已完成的項目點右邊 ✕ 刪除。
+    </div>
+  </div>
+</div>
+
+<div id="addOverlay">
+  <div id="addPanel">
+    <h2>新增事項</h2>
+    <input id="addInput" type="text" placeholder="輸入事項" autocomplete="off" enterkeyhint="done">
+    <div><label><input id="addDone" type="checkbox">已完成</label></div>
+    <div class="acts">
+      <button id="addCancel" type="button">取消</button>
+      <button id="addOk" type="button">確定</button>
     </div>
   </div>
 </div>
@@ -307,7 +352,7 @@
   const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 
   const $ = id => document.getElementById(id);
-  const listEl = $('list'), addRow = $('addRow'), addInput = $('addInput'),
+  const listEl = $('list'), addOverlay = $('addOverlay'), addInput = $('addInput'), addDone = $('addDone'),
         statusEl = $('status'), emptyEl = $('empty'), overlay = $('overlay'),
         authStatus = $('authStatus'), signInBtn = $('signInBtn'), signOutBtn = $('signOutBtn');
 
@@ -431,60 +476,56 @@
       attachItemEvents(li, it);
       listEl.appendChild(li);
     }
-    emptyEl.style.display = shown.length || addRow.style.display === 'flex' ? 'none' : 'block';
+    emptyEl.style.display = shown.length ? 'none' : 'block';
   }
 
+  // 只用 click：手機 Safari 上 pointer 事件在可捲動的清單裡不可靠，click 在各瀏覽器都一致
   function attachItemEvents(li, it) {
-    let pressTimer = null, longPressed = false;
-    const del = li.querySelector('.del');
-    // ✕ 自己處理點擊，不要讓外層把它當成「切換完成」或長按
-    for (const ev of ['pointerdown', 'pointerup']) del.addEventListener(ev, e => e.stopPropagation());
-    del.addEventListener('click', e => { e.stopPropagation(); removeItem(it); });
-    li.addEventListener('pointerdown', () => {
-      longPressed = false;
-      pressTimer = setTimeout(() => {
-        longPressed = true;
-        if (confirm('刪除「' + it.text + '」？')) removeItem(it);
-      }, 600);
+    li.querySelector('.del').addEventListener('click', e => { e.stopPropagation(); removeItem(it); });
+    li.addEventListener('click', () => {
+      it.done = !it.done;
+      it.updatedAt = Date.now();
+      it.doneAt = it.done ? it.updatedAt : 0;
+      persist();
     });
-    const cancel = () => clearTimeout(pressTimer);
-    li.addEventListener('pointerleave', cancel);
-    li.addEventListener('pointercancel', cancel);
-    li.addEventListener('pointerup', () => {
-      cancel();
-      if (!longPressed) {
-        it.done = !it.done;
-        it.updatedAt = Date.now();
-        it.doneAt = it.done ? it.updatedAt : 0;
-        persist();
-      }
-    });
-    li.addEventListener('contextmenu', e => e.preventDefault());
   }
 
-  $('title').addEventListener('click', () => {
-    addRow.style.display = 'flex';
-    emptyEl.style.display = 'none';
+  function showAdd() {
+    addInput.value = '';
+    addDone.checked = false;
+    addOverlay.classList.add('show');
     addInput.focus();
-  });
-
+  }
+  function hideAdd() {
+    addOverlay.classList.remove('show');
+    addInput.blur();
+  }
+  function confirmAdd() {
+    if (addInput.value.trim()) addItems([addInput.value], addDone.checked);
+    hideAdd();
+  }
+  $('title').addEventListener('click', showAdd);
+  $('empty').addEventListener('click', showAdd);
+  $('addOk').addEventListener('click', confirmAdd);
+  $('addCancel').addEventListener('click', hideAdd);
+  addOverlay.addEventListener('click', e => { if (e.target === addOverlay) hideAdd(); });
   addInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && addInput.value.trim()) {
-      addItems([addInput.value]);
-      addInput.value = '';
-    }
+    if (e.isComposing || e.keyCode === 229) return;   // 注音選字中的 Enter 不算
+    if (e.key === 'Enter') { e.preventDefault(); confirmAdd(); }
     if (e.key === 'Escape') hideAdd();
   });
 
-  function addItems(texts) {
+  function addItems(texts, done) {
     // 新的排最上面：貼上多行時由最後一行往回加，第一行才會在最上面
-    let now = Date.now();
+    // 一定要比現有的都新，同一毫秒內連續新增也才會排在最上面
+    let now = Math.max(Date.now(), ...data.items.map(it => it.createdAt + 1));
     for (const t of texts.slice().reverse()) {
       const text = t.trim();
       if (!text) continue;
-      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text, done: false, createdAt: now, updatedAt: now, deleted: false, doneAt: 0 });
+      data.items.push({ id: now + '-' + Math.random().toString(36).slice(2, 7), text, done: !!done, createdAt: now, updatedAt: now, deleted: false, doneAt: done ? now : 0 });
       now++;   // 讓一次加入的多筆維持原本的順序
     }
+    sortItems(data.items);
     persist();
   }
 
@@ -493,14 +534,9 @@
     const lines = (e.clipboardData ? e.clipboardData.getData('text') : '').split(/\r?\n/).filter(l => l.trim());
     if (lines.length < 2) return;
     e.preventDefault();
-    addItems(lines);
+    addItems(lines, addDone.checked);
+    hideAdd();
   });
-  addInput.addEventListener('blur', () => { if (!addInput.value.trim()) hideAdd(); });
-  function hideAdd() {
-    addRow.style.display = 'none';
-    addInput.value = '';
-    render();
-  }
 
   function setStatus(msg) { statusEl.textContent = msg; }
   function timeStr() { return new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }); }
